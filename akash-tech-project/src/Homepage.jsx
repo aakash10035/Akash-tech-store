@@ -750,8 +750,8 @@ function HomePage() {
               with Live GPS Delivery
             </p>
             <div className="hero-actions">
-              <button onClick={() => openCategory("All")}>
-                Explore All {products.length} Devices
+              <button className="hero-explore-btn" onClick={() => openCategory("All")}>
+                Explore All Devices
               </button>
               <button className="hero-loc-btn" onClick={detectRealLocation}>
                 📍 {detectingLoc ? "Detecting..." : "Set Live Delivery Location"}

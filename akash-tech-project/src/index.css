@@ -56,7 +56,7 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: border-color 0.2s;
+  transition: border-color 0.2s, color 0.2s;
 }
 
 .location-pill:hover {
@@ -105,9 +105,21 @@ body {
   background-color: rgba(255, 255, 255, 0.08);
 }
 
-.nav-cart-btn {
-  background-color: #0284c7 !important;
-  color: #ffffff !important;
+.navbar ul button.nav-cart-btn {
+  background-color: transparent;
+  color: #f8fafc;
+  transition: background-color 0.2s, color 0.2s, transform 0.15s;
+}
+
+.navbar ul button.nav-cart-btn:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #38bdf8;
+}
+
+.navbar ul button.nav-cart-btn:active {
+  background-color: #0284c7;
+  color: #ffffff;
+  transform: scale(0.97);
 }
 
 /* ================= HERO BANNER ================= */
@@ -140,23 +152,30 @@ body {
 }
 
 .hero button {
-  background-color: #38bdf8;
-  color: #0f172a;
-  border: none;
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
   padding: 14px 32px;
   font-size: 16px;
   font-weight: 700;
   border-radius: 8px;
   cursor: pointer;
-  transition: transform 0.2s, background-color 0.2s;
-  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.4);
+  transition: transform 0.15s, background-color 0.2s, border-color 0.2s;
+  box-shadow: none;
 }
 
 .hero button:hover {
-  background-color: #7dd3fc;
-  transform: translateY(-2px);
+  background-color: rgba(255, 255, 255, 0.22);
 }
 
+.hero button:active {
+  background-color: #0284c7;
+  color: #ffffff;
+  border-color: #38bdf8;
+  transform: scale(0.97);
+}
+
+.hero-explore-btn,
 .hero-loc-btn {
   background-color: rgba(255, 255, 255, 0.14) !important;
   color: #ffffff !important;
@@ -164,6 +183,18 @@ body {
   box-shadow: none !important;
 }
 
+.hero-explore-btn:hover,
+.hero-loc-btn:hover {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+.hero-explore-btn:active,
+.hero-loc-btn:active {
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+  border-color: #38bdf8 !important;
+  transform: scale(0.97);
+}
 /* ================= SECTIONS & CONTAINERS ================= */
 .category-section,
 .home-products,
