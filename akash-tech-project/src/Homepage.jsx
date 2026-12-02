@@ -1,6 +1,111 @@
 import React, { useState, useEffect } from "react";
 import { products, categories } from "./data/products";
 
+const VERSION_IMAGE_CACHE = new Map();
+
+const CATEGORY_IMAGE_POOLS = {
+  Mobiles: [
+    "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600",
+    "https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=600",
+    "https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=600",
+    "https://images.unsplash.com/photo-1565849904461-04a58ad377e0?w=600",
+    "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600",
+    "https://images.unsplash.com/photo-1610945415295-d9bbf067e59c?w=600",
+    "https://images.unsplash.com/photo-1616348436168-de43ad0db179?w=600",
+  ],
+  Laptops: [
+    "https://images.unsplash.com/photo-1496181133206-80ce9b88a853?w=600",
+    "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=600",
+    "https://images.unsplash.com/photo-1611186871348-b1ce696e52c9?w=600",
+    "https://images.unsplash.com/photo-1603302576837-37561b2e2302?w=600",
+    "https://images.unsplash.com/photo-1593642632823-8f785ba67e45?w=600",
+    "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=600",
+  ],
+  Audio: [
+    "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600",
+    "https://images.unsplash.com/photo-1606220945770-b5b6c2c55bf1?w=600",
+    "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?w=600",
+    "https://images.unsplash.com/photo-1545454675-3531b543be5d?w=600",
+  ],
+  Tablets: [
+    "https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=600",
+    "https://images.unsplash.com/photo-1561154464-82e9adf32764?w=600",
+  ],
+  Gaming: [
+    "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=600",
+    "https://images.unsplash.com/photo-1621259182978-fbf93132d53d?w=600",
+  ],
+  Monitors: [
+    "https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=600",
+    "https://images.unsplash.com/photo-1585792180665-576e22681986?w=600",
+  ],
+  "Smart TVs": [
+    "https://images.unsplash.com/photo-1593359677879-a4bb92f829d1?w=600",
+  ],
+  Cameras: [
+    "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=600",
+    "https://images.unsplash.com/photo-1507582020474-9a35b7d455d9?w=600",
+  ],
+  Wearables: [
+    "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600",
+    "https://images.unsplash.com/photo-1579586337278-3befd40fd17a?w=600",
+  ],
+  "Smart Home": [
+    "https://images.unsplash.com/photo-1543512214-318c7553f230?w=600",
+  ],
+  Accessories: [
+    "https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=600",
+    "https://images.unsplash.com/photo-1527814050087-3793815479db?w=600",
+  ],
+};
+
+function getStringHash(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+function getFallbackVersionImage(versionTitle, categoryName) {
+  const pool =
+    CATEGORY_IMAGE_POOLS[categoryName] || CATEGORY_IMAGE_POOLS.Mobiles;
+  const idx = getStringHash(versionTitle.toLowerCase()) % pool.length;
+  return pool[idx];
+}
+
+// Fetch version-specific image dynamically by version title
+async function fetchVersionImage(versionTitle, categoryName, signal) {
+  const cacheKey = versionTitle.trim().toLowerCase();
+  if (VERSION_IMAGE_CACHE.has(cacheKey)) {
+    return VERSION_IMAGE_CACHE.get(cacheKey);
+  }
+
+  const fallback = getFallbackVersionImage(versionTitle, categoryName);
+
+  try {
+    const query = encodeURIComponent(versionTitle.trim());
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${query}&gsrlimit=4&prop=imageinfo&iiprop=url&format=json&origin=*`;
+    const res = await fetch(url, { signal });
+    const data = await res.json();
+    const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+
+    const matched = pages.find((p) => {
+      const imgUrl = p?.imageinfo?.[0]?.url || "";
+      return (
+        /\.(jpg|jpeg|png|webp)$/i.test(imgUrl) &&
+        !/svg|icon|logo|flag|map/i.test(imgUrl)
+      );
+    });
+
+    const resolvedUrl = matched?.imageinfo?.[0]?.url || fallback;
+    VERSION_IMAGE_CACHE.set(cacheKey, resolvedUrl);
+    return resolvedUrl;
+  } catch {
+    return fallback;
+  }
+}
+
 // Automatic detailed specifications generator for every device
 function getProductSpecifications(product) {
   if (product.specs) return product.specs;
@@ -133,23 +238,6 @@ function buildDynamicRelatedItems(rawQuery) {
     ? "Gaming"
     : "Mobiles";
 
-  const fallbackImages = {
-    Mobiles:
-      "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600",
-    Laptops:
-      "https://images.unsplash.com/photo-1496181133206-80ce9b88a853?w=600",
-    Audio:
-      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600",
-    Wearables:
-      "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600",
-    Monitors:
-      "https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=600",
-    Cameras:
-      "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=600",
-    Gaming:
-      "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=600",
-  };
-
   const variantSuffixes = [
     {
       suffix: "5G (128GB)",
@@ -183,16 +271,19 @@ function buildDynamicRelatedItems(rawQuery) {
     },
   ];
 
-  return variantSuffixes.map((v, idx) => ({
-    id: `dyn-${lower.replace(/[^a-z0-9]/g, "")}-${idx}`,
-    name: `${titleBase} ${v.suffix}`,
-    category: categoryName,
-    brand: titleBase.split(" ")[0],
-    price: v.price,
-    rating: v.rating,
-    image: fallbackImages[categoryName],
-    description: `${titleBase} — ${v.note}`,
-  }));
+  return variantSuffixes.map((v, idx) => {
+    const fullName = `${titleBase} ${v.suffix}`;
+    return {
+      id: `dyn-${lower.replace(/[^a-z0-9]/g, "")}-${idx}`,
+      name: fullName,
+      category: categoryName,
+      brand: titleBase.split(" ")[0],
+      price: v.price,
+      rating: v.rating,
+      image: getFallbackVersionImage(fullName, categoryName),
+      description: `${fullName} — ${v.note}`,
+    };
+  });
 }
 
 function ProductCard({ product, onOpenProduct, onAddToCart }) {
@@ -204,8 +295,10 @@ function ProductCard({ product, onOpenProduct, onAddToCart }) {
           alt={product.name}
           loading="lazy"
           onError={(e) => {
-            e.currentTarget.src =
-              "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600";
+            e.currentTarget.src = getFallbackVersionImage(
+              product.name,
+              product.category
+            );
           }}
         />
         <span className="rating-badge">★ {product.rating}</span>
@@ -236,8 +329,9 @@ function HomePage() {
   const [search, setSearch] = useState("");
   const [toastMsg, setToastMsg] = useState("");
 
-  // Option 3 Live API Search State
+  // Option 3 Live API & Per-Version Dynamic Image State
   const [liveApiProducts, setLiveApiProducts] = useState([]);
+  const [dynamicItemsWithImages, setDynamicItemsWithImages] = useState([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
 
   // Persistent Cart
@@ -272,25 +366,35 @@ function HomePage() {
     localStorage.setItem("akash_orders", JSON.stringify(orders));
   }, [orders]);
 
-  // Fetch live matching items from online catalog whenever user searches
+  // Fetch live matching items + version-specific images whenever search changes
   useEffect(() => {
     const q = search.trim();
     if (q.length < 2) {
       setLiveApiProducts([]);
+      setDynamicItemsWithImages([]);
       return;
     }
+
+    const baseVariants = buildDynamicRelatedItems(q);
+    setDynamicItemsWithImages(baseVariants);
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoadingSearch(true);
       try {
-        const res = await fetch(
-          `https://dummyjson.com/products/search?q=${encodeURIComponent(
-            q
-          )}&limit=30`,
-          { signal: controller.signal }
-        );
-        const data = await res.json();
+        const [apiRes, ...versionImgUrls] = await Promise.all([
+          fetch(
+            `https://dummyjson.com/products/search?q=${encodeURIComponent(
+              q
+            )}&limit=30`,
+            { signal: controller.signal }
+          ),
+          ...baseVariants.map((v) =>
+            fetchVersionImage(v.name, v.category, controller.signal)
+          ),
+        ]);
+
+        const data = await apiRes.json();
         const mapped = (data.products || []).map((item) => ({
           id: `live-${item.id}`,
           name: item.title,
@@ -307,10 +411,17 @@ function HomePage() {
           rating: item.rating || 4.5,
           image:
             item.thumbnail ||
-            "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600",
+            getFallbackVersionImage(item.title, "Mobiles"),
           description: item.description || `${item.title} device.`,
         }));
+
         setLiveApiProducts(mapped);
+        setDynamicItemsWithImages(
+          baseVariants.map((variant, index) => ({
+            ...variant,
+            image: versionImgUrls[index] || variant.image,
+          }))
+        );
       } catch {
         // Ignore abort errors
       } finally {
@@ -382,7 +493,11 @@ function HomePage() {
     );
   }
 
-  const allAvailableProducts = [...products, ...liveApiProducts];
+  const allAvailableProducts = [
+    ...products,
+    ...liveApiProducts,
+    ...dynamicItemsWithImages,
+  ];
 
   const availableBrands = [
     "All",
@@ -416,8 +531,6 @@ function HomePage() {
     return matchesCategory && matchesBrand && matchesSearch;
   });
 
-  const dynamicRelated = query ? buildDynamicRelatedItems(search) : [];
-
   const filteredProducts = query
     ? [
         ...localMatches,
@@ -428,7 +541,7 @@ function HomePage() {
                 localItem.name.toLowerCase() === apiItem.name.toLowerCase()
             )
         ),
-        ...dynamicRelated.filter(
+        ...dynamicItemsWithImages.filter(
           (dynItem) =>
             !localMatches.some(
               (localItem) =>
@@ -608,7 +721,7 @@ function HomePage() {
           </li>
           <li>
             <button onClick={() => openCategory("All")}>
-              All Devices ({products.length})
+              All Devices 
             </button>
           </li>
           <li>
@@ -762,8 +875,10 @@ function HomePage() {
               src={selectedProduct.image}
               alt={selectedProduct.name}
               onError={(e) => {
-                e.currentTarget.src =
-                  "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600";
+                e.currentTarget.src = getFallbackVersionImage(
+                  selectedProduct.name,
+                  selectedProduct.category
+                );
               }}
             />
             <div>
@@ -873,8 +988,10 @@ function HomePage() {
                       src={product.image}
                       alt={product.name}
                       onError={(e) => {
-                        e.currentTarget.src =
-                          "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600";
+                        e.currentTarget.src = getFallbackVersionImage(
+                          product.name,
+                          product.category
+                        );
                       }}
                     />
 
@@ -1055,8 +1172,10 @@ function HomePage() {
                               alt={item.name}
                               className="order-thumb"
                               onError={(e) => {
-                                e.currentTarget.src =
-                                  "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600";
+                                e.currentTarget.src = getFallbackVersionImage(
+                                  item.name,
+                                  item.category
+                                );
                               }}
                             />
                             <span>
