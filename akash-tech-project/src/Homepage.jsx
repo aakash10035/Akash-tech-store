@@ -95,6 +95,106 @@ function getProductSpecifications(product) {
   };
 }
 
+// Option 3: Dynamic related item & variant builder for any searched brand/model
+function buildDynamicRelatedItems(rawQuery) {
+  const clean = rawQuery.trim();
+  if (clean.length < 2) return [];
+
+  const titleBase = clean
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+
+  const lower = clean.toLowerCase();
+  const isLaptop =
+    /laptop|macbook|notebook|pavilion|thinkpad|ideapad|rog|nitro|omen|zenbook|xps|victus|katana/i.test(
+      lower
+    );
+  const isAudio =
+    /headphone|earbud|airpod|speaker|soundbar|anc|jbl|bose|marshall|boat|sony xm/i.test(
+      lower
+    );
+  const isWatch = /watch|band|wearable|smartwatch/i.test(lower);
+  const isTvOrMonitor = /tv|monitor|display|oled|bravia|ultragear/i.test(lower);
+  const isCamera = /camera|dslr|mirrorless|canon|drone|dji/i.test(lower);
+  const isGaming = /ps5|playstation|xbox|console|gaming|controller/i.test(lower);
+
+  const categoryName = isLaptop
+    ? "Laptops"
+    : isAudio
+    ? "Audio"
+    : isWatch
+    ? "Wearables"
+    : isTvOrMonitor
+    ? "Monitors"
+    : isCamera
+    ? "Cameras"
+    : isGaming
+    ? "Gaming"
+    : "Mobiles";
+
+  const fallbackImages = {
+    Mobiles:
+      "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600",
+    Laptops:
+      "https://images.unsplash.com/photo-1496181133206-80ce9b88a853?w=600",
+    Audio:
+      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600",
+    Wearables:
+      "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600",
+    Monitors:
+      "https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=600",
+    Cameras:
+      "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=600",
+    Gaming:
+      "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=600",
+  };
+
+  const variantSuffixes = [
+    {
+      suffix: "5G (128GB)",
+      price: 16999,
+      rating: 4.5,
+      note: "High-speed 5G connectivity, smooth high-refresh display, all-day battery.",
+    },
+    {
+      suffix: "Pro 5G (256GB)",
+      price: 24999,
+      rating: 4.7,
+      note: "Pro series edition with upgraded camera/performance and fast charging.",
+    },
+    {
+      suffix: "Lite 5G (128GB)",
+      price: 13999,
+      rating: 4.3,
+      note: "Lightweight everyday edition with reliable battery and clean UI.",
+    },
+    {
+      suffix: "Max / Ultra Edition",
+      price: 38999,
+      rating: 4.8,
+      note: "Top-tier flagship variant with expanded storage and flagship hardware.",
+    },
+    {
+      suffix: "Smart Combo & Accessories",
+      price: 2999,
+      rating: 4.6,
+      note: "Compatible protective case, fast adapter, and daily essentials.",
+    },
+  ];
+
+  return variantSuffixes.map((v, idx) => ({
+    id: `dyn-${lower.replace(/[^a-z0-9]/g, "")}-${idx}`,
+    name: `${titleBase} ${v.suffix}`,
+    category: categoryName,
+    brand: titleBase.split(" ")[0],
+    price: v.price,
+    rating: v.rating,
+    image: fallbackImages[categoryName],
+    description: `${titleBase} — ${v.note}`,
+  }));
+}
+
 function ProductCard({ product, onOpenProduct, onAddToCart }) {
   return (
     <div className="product-card">
@@ -136,6 +236,10 @@ function HomePage() {
   const [search, setSearch] = useState("");
   const [toastMsg, setToastMsg] = useState("");
 
+  // Option 3 Live API Search State
+  const [liveApiProducts, setLiveApiProducts] = useState([]);
+  const [loadingSearch, setLoadingSearch] = useState(false);
+
   // Persistent Cart
   const [cartItems, setCartItems] = useState(() => {
     const saved = localStorage.getItem("akash_cart");
@@ -167,6 +271,58 @@ function HomePage() {
   useEffect(() => {
     localStorage.setItem("akash_orders", JSON.stringify(orders));
   }, [orders]);
+
+  // Fetch live matching items from online catalog whenever user searches
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setLiveApiProducts([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoadingSearch(true);
+      try {
+        const res = await fetch(
+          `https://dummyjson.com/products/search?q=${encodeURIComponent(
+            q
+          )}&limit=30`,
+          { signal: controller.signal }
+        );
+        const data = await res.json();
+        const mapped = (data.products || []).map((item) => ({
+          id: `live-${item.id}`,
+          name: item.title,
+          category:
+            item.category === "smartphones"
+              ? "Mobiles"
+              : item.category === "laptops"
+              ? "Laptops"
+              : item.category === "tablets"
+              ? "Tablets"
+              : "Accessories",
+          brand: item.brand || q.toUpperCase(),
+          price: Math.round((item.price || 100) * 84),
+          rating: item.rating || 4.5,
+          image:
+            item.thumbnail ||
+            "https://images.unsplash.com/photo-1518770660439-4636190af475?w=600",
+          description: item.description || `${item.title} device.`,
+        }));
+        setLiveApiProducts(mapped);
+      } catch {
+        // Ignore abort errors
+      } finally {
+        setLoadingSearch(false);
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search]);
 
   function showToast(msg) {
     setToastMsg(msg);
@@ -206,7 +362,9 @@ function HomePage() {
           localStorage.setItem("akash_location", formattedShort);
           showToast(`Location updated: ${formattedShort}`);
         } catch {
-          const coordsStr = `Lat: ${latitude.toFixed(4)}, Lng: ${longitude.toFixed(4)}`;
+          const coordsStr = `Lat: ${latitude.toFixed(
+            4
+          )}, Lng: ${longitude.toFixed(4)}`;
           setLocationText(coordsStr);
           setDeliveryAddress(coordsStr);
           showToast("GPS coordinates detected!");
@@ -224,10 +382,12 @@ function HomePage() {
     );
   }
 
+  const allAvailableProducts = [...products, ...liveApiProducts];
+
   const availableBrands = [
     "All",
     ...new Set(
-      products
+      allAvailableProducts
         .filter(
           (p) => selectedCategory === "All" || p.category === selectedCategory
         )
@@ -235,23 +395,52 @@ function HomePage() {
     ),
   ];
 
-  const filteredProducts = products.filter((product) => {
+  const query = search.trim().toLowerCase();
+  const keywords = query ? query.split(/\s+/) : [];
+
+  const localMatches = products.filter((product) => {
     const matchesCategory =
       selectedCategory === "All" || product.category === selectedCategory;
 
     const matchesBrand =
       selectedBrand === "All" || product.brand === selectedBrand;
 
-    const query = search.trim().toLowerCase();
     if (!query) return matchesCategory && matchesBrand;
 
     const searchableText =
       `${product.name} ${product.brand} ${product.category} ${product.description}`.toLowerCase();
-    const keywords = query.split(/\s+/);
-    const matchesSearch = keywords.every((word) => searchableText.includes(word));
+    const matchesSearch = keywords.every((word) =>
+      searchableText.includes(word)
+    );
 
     return matchesCategory && matchesBrand && matchesSearch;
   });
+
+  const dynamicRelated = query ? buildDynamicRelatedItems(search) : [];
+
+  const filteredProducts = query
+    ? [
+        ...localMatches,
+        ...liveApiProducts.filter(
+          (apiItem) =>
+            !localMatches.some(
+              (localItem) =>
+                localItem.name.toLowerCase() === apiItem.name.toLowerCase()
+            )
+        ),
+        ...dynamicRelated.filter(
+          (dynItem) =>
+            !localMatches.some(
+              (localItem) =>
+                localItem.name.toLowerCase() === dynItem.name.toLowerCase()
+            ) &&
+            !liveApiProducts.some(
+              (apiItem) =>
+                apiItem.name.toLowerCase() === dynItem.name.toLowerCase()
+            )
+        ),
+      ]
+    : localMatches;
 
   function openCategory(category) {
     setSelectedCategory(category);
@@ -503,6 +692,12 @@ function HomePage() {
           </h1>
           <h3>Showing {filteredProducts.length} devices</h3>
 
+          {loadingSearch && (
+            <p className="search-loading-text">
+              Searching live items & related versions for "{search}"...
+            </p>
+          )}
+
           <div className="category-container">
             {categories.map((category) => (
               <button
@@ -630,7 +825,7 @@ function HomePage() {
 
           <h2 className="related-title">Related Devices</h2>
           <div className="product-container">
-            {products
+            {allAvailableProducts
               .filter(
                 (product) =>
                   product.category === selectedProduct.category &&
