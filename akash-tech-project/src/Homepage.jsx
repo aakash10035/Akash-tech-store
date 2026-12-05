@@ -1,7 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { products, categories } from "./data/products";
 
-const VERSION_IMAGE_CACHE = new Map();
+const VERSION_IMAGES_CACHE = new Map();
+
+const RAM_TIERS = [
+  { ram: "4GB", storage: "64GB", extraPrice: 0 },
+  { ram: "6GB", storage: "128GB", extraPrice: 2500 },
+  { ram: "8GB", storage: "128GB", extraPrice: 5000 },
+  { ram: "12GB", storage: "256GB", extraPrice: 9500 },
+];
 
 const CATEGORY_IMAGE_POOLS = {
   Mobiles: [
@@ -59,6 +66,28 @@ const CATEGORY_IMAGE_POOLS = {
   ],
 };
 
+const BRAND_IMAGE_POOLS = {
+  samsung: [
+    "https://images.unsplash.com/photo-1610945415295-d9bbf067e59c?w=600",
+    "https://images.unsplash.com/photo-1565849904461-04a58ad377e0?w=600",
+    "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600",
+    "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600",
+  ],
+  apple: [
+    "https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=600",
+    "https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=600",
+    "https://images.unsplash.com/photo-1616348436168-de43ad0db179?w=600",
+  ],
+  oneplus: [
+    "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600",
+    "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600",
+  ],
+  google: [
+    "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600",
+    "https://images.unsplash.com/photo-1565849904461-04a58ad377e0?w=600",
+  ],
+};
+
 function getStringHash(str) {
   let hash = 0;
   for (let i = 0; i < str.length; i += 1) {
@@ -67,46 +96,83 @@ function getStringHash(str) {
   return hash;
 }
 
-function getFallbackVersionImage(versionTitle, categoryName) {
+function getFallbackGalleryImages(versionTitle, categoryName) {
   const pool =
     CATEGORY_IMAGE_POOLS[categoryName] || CATEGORY_IMAGE_POOLS.Mobiles;
-  const idx = getStringHash(versionTitle.toLowerCase()) % pool.length;
-  return pool[idx];
+  const cleanKey = (versionTitle || "device").toLowerCase().trim();
+  const hash = getStringHash(cleanKey);
+
+  // ప్రతి మోడల్‌కి వేర్వేరు 4 ఫోటోలు (Front, Back, Angle, Detail) వచ్చేలా ఆటోమేటిక్ డిస్ట్రిబ్యూషన్
+  return [0, 1, 2, 3].map((step) => {
+    const idx = (hash + step * 2 + (hash % pool.length)) % pool.length;
+    return pool[idx];
+  });
 }
 
-// Fetch version-specific image dynamically by version title
-async function fetchVersionImage(versionTitle, categoryName, signal) {
-  const cacheKey = versionTitle.trim().toLowerCase();
-  if (VERSION_IMAGE_CACHE.has(cacheKey)) {
-    return VERSION_IMAGE_CACHE.get(cacheKey);
+function getFallbackVersionImage(versionTitle, categoryName) {
+  return getFallbackGalleryImages(versionTitle, categoryName)[0];
+}
+
+// Fetch multiple original photos of ANY searched brand/model dynamically
+async function fetchMultiAngleImages(versionTitle, categoryName, signal) {
+  const cleanTitle = versionTitle
+    .replace(/\([^)]*\)/g, "")
+    .replace(
+      /\b(4GB|6GB|8GB|12GB|16GB|64GB|128GB|256GB|512GB|1TB|RAM|ROM|STORAGE|5G|4G)\b/gi,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const cacheKey = `${cleanTitle.toLowerCase()}::${categoryName}::dynamic_v3`;
+  if (VERSION_IMAGES_CACHE.has(cacheKey)) {
+    return VERSION_IMAGES_CACHE.get(cacheKey);
   }
 
-  const fallback = getFallbackVersionImage(versionTitle, categoryName);
+  const fallbackAngles = getFallbackGalleryImages(versionTitle, categoryName);
 
   try {
-    const query = encodeURIComponent(versionTitle.trim());
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${query}&gsrlimit=4&prop=imageinfo&iiprop=url&format=json&origin=*`;
+    const query = encodeURIComponent(cleanTitle);
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${query}&gsrlimit=15&prop=imageinfo&iiprop=url&format=json&origin=*`;
     const res = await fetch(url, { signal });
     const data = await res.json();
     const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
 
-    const matched = pages.find((p) => {
-      const imgUrl = p?.imageinfo?.[0]?.url || "";
-      return (
-        /\.(jpg|jpeg|png|webp)$/i.test(imgUrl) &&
-        !/svg|icon|logo|flag|map/i.test(imgUrl)
-      );
-    });
+    const keywords = cleanTitle
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 1);
 
-    const resolvedUrl = matched?.imageinfo?.[0]?.url || fallback;
-    VERSION_IMAGE_CACHE.set(cacheKey, resolvedUrl);
-    return resolvedUrl;
+    const matchedUrls = pages
+      .map((p) => ({
+        title: (p?.title || "").toLowerCase(),
+        url: p?.imageinfo?.[0]?.url || "",
+      }))
+      .filter(
+        (item) =>
+          /\.(jpg|jpeg|png|webp)$/i.test(item.url) &&
+          !/svg|icon|logo|flag|map|diagram|screenshot/i.test(item.url) &&
+          keywords.some((kw) => item.title.includes(kw))
+      )
+      .map((item) => item.url);
+
+    // Wikimedia నుండి వచ్చిన అసలైన ఫోటోలు + మిగతా వ్యూల కోసం ఆటోమేటిక్ ఫాల్‌బ్యాక్
+    const combined = [...new Set([...matchedUrls, ...fallbackAngles])].slice(
+      0,
+      4
+    );
+
+    VERSION_IMAGES_CACHE.set(cacheKey, combined);
+    return combined;
   } catch {
-    return fallback;
+    return fallbackAngles;
   }
 }
 
-// Automatic detailed specifications generator for every device
+async function fetchVersionImage(versionTitle, categoryName, signal) {
+  const angles = await fetchMultiAngleImages(versionTitle, categoryName, signal);
+  return angles[0] || getFallbackVersionImage(versionTitle, categoryName);
+}
 function getProductSpecifications(product) {
   if (product.specs) return product.specs;
 
@@ -123,14 +189,18 @@ function getProductSpecifications(product) {
     Mobiles: {
       Display: "6.7-inch Super Retina / AMOLED 120Hz LTPO Display",
       Processor: "Flagship Octa-Core 5G Chipset",
-      "RAM & Storage": "8GB / 12GB RAM • 256GB / 512GB UFS Storage",
+      "RAM & Storage": product.ram
+        ? `${product.ram} RAM • ${product.storage || "128GB"} UFS Storage`
+        : "4GB / 6GB / 8GB / 12GB RAM • 64GB–256GB UFS Storage",
       Camera: "Pro Triple Rear Camera with OIS + 4K 60fps Video",
       Battery: "5000mAh All-Day Battery with Fast Charging",
       Network: "Dual SIM 5G, Wi-Fi 6E/7, Bluetooth 5.3, NFC, USB-C",
     },
     Laptops: {
       Processor: "Latest Gen Multi-Core High-Performance CPU",
-      "Memory & Storage": "16GB DDR5 / Unified RAM • 512GB / 1TB NVMe SSD",
+      "Memory & Storage": product.ram
+        ? `${product.ram} RAM • ${product.storage || "512GB"} NVMe SSD`
+        : "8GB / 16GB DDR5 RAM • 512GB / 1TB NVMe SSD",
       Display: "14-inch / 15.6-inch Anti-Glare High Refresh Rate Display",
       Graphics: "Integrated / Dedicated NVIDIA GeForce RTX Graphics",
       "Battery & Charging": "Up to 12–18 Hours Backup with Fast Adapter",
@@ -200,8 +270,43 @@ function getProductSpecifications(product) {
   };
 }
 
-// Option 3: Dynamic related item & variant builder for any searched brand/model
-function buildDynamicRelatedItems(rawQuery) {
+function detectCategoryFromQuery(lowerQuery, explicitCategory = "") {
+  if (explicitCategory && explicitCategory !== "All") {
+    return explicitCategory;
+  }
+  if (
+    /laptop|macbook|notebook|pavilion|thinkpad|ideapad|rog|nitro|omen|zenbook|xps|victus|katana/i.test(
+      lowerQuery
+    )
+  ) {
+    return "Laptops";
+  }
+  if (
+    /headphone|earbud|airpod|speaker|soundbar|anc|jbl|bose|marshall|boat|sony xm|audio/i.test(
+      lowerQuery
+    )
+  ) {
+    return "Audio";
+  }
+  if (/watch|band|wearable|smartwatch/i.test(lowerQuery)) {
+    return "Wearables";
+  }
+  if (/tablet|ipad|tab/i.test(lowerQuery)) {
+    return "Tablets";
+  }
+  if (/tv|monitor|display|oled|bravia|ultragear/i.test(lowerQuery)) {
+    return "Monitors";
+  }
+  if (/camera|dslr|mirrorless|canon|drone|dji/i.test(lowerQuery)) {
+    return "Cameras";
+  }
+  if (/ps5|playstation|xbox|console|gaming|controller/i.test(lowerQuery)) {
+    return "Gaming";
+  }
+  return "Mobiles";
+}
+
+function buildDynamicRelatedItems(rawQuery, explicitCategory = "") {
   const clean = rawQuery.trim();
   if (clean.length < 2) return [];
 
@@ -211,87 +316,148 @@ function buildDynamicRelatedItems(rawQuery) {
     .join(" ");
 
   const lower = clean.toLowerCase();
-  const isLaptop =
-    /laptop|macbook|notebook|pavilion|thinkpad|ideapad|rog|nitro|omen|zenbook|xps|victus|katana/i.test(
-      lower
-    );
-  const isAudio =
-    /headphone|earbud|airpod|speaker|soundbar|anc|jbl|bose|marshall|boat|sony xm/i.test(
-      lower
-    );
-  const isWatch = /watch|band|wearable|smartwatch/i.test(lower);
-  const isTvOrMonitor = /tv|monitor|display|oled|bravia|ultragear/i.test(lower);
-  const isCamera = /camera|dslr|mirrorless|canon|drone|dji/i.test(lower);
-  const isGaming = /ps5|playstation|xbox|console|gaming|controller/i.test(lower);
+  const categoryName = detectCategoryFromQuery(lower, explicitCategory);
 
-  const categoryName = isLaptop
-    ? "Laptops"
-    : isAudio
-    ? "Audio"
-    : isWatch
-    ? "Wearables"
-    : isTvOrMonitor
-    ? "Monitors"
-    : isCamera
-    ? "Cameras"
-    : isGaming
-    ? "Gaming"
-    : "Mobiles";
+  if (categoryName === "Mobiles" || categoryName === "Tablets") {
+    return RAM_TIERS.map((tier, idx) => {
+      const fullName = `${titleBase} (${tier.ram} RAM, ${tier.storage})`;
+      const gallery = getFallbackGalleryImages(titleBase, categoryName);
+      return {
+        id: `dyn-${categoryName.toLowerCase()}-${lower.replace(
+          /[^a-z0-9]/g,
+          ""
+        )}-${tier.ram}-${idx}`,
+        baseModel: titleBase,
+        name: fullName,
+        category: categoryName,
+        brand: titleBase.split(" ")[0],
+        ram: tier.ram,
+        storage: tier.storage,
+        price: 13999 + tier.extraPrice,
+        rating: 4.4 + idx * 0.1,
+        image: gallery[0],
+        images: gallery,
+        description: `${fullName} — ${categoryName} with ${tier.ram} RAM, ${tier.storage} storage, smooth display, and fast charging.`,
+      };
+    });
+  }
 
   const variantSuffixes = [
     {
-      suffix: "5G (128GB)",
+      suffix: "Standard Edition",
       price: 16999,
       rating: 4.5,
-      note: "High-speed 5G connectivity, smooth high-refresh display, all-day battery.",
+      note: "Reliable everyday performance, crisp display, and all-day battery.",
     },
     {
-      suffix: "Pro 5G (256GB)",
+      suffix: "Pro Edition",
       price: 24999,
       rating: 4.7,
-      note: "Pro series edition with upgraded camera/performance and fast charging.",
+      note: "Pro series edition with upgraded performance and fast charging.",
     },
     {
-      suffix: "Lite 5G (128GB)",
+      suffix: "Lite Edition",
       price: 13999,
       rating: 4.3,
-      note: "Lightweight everyday edition with reliable battery and clean UI.",
+      note: "Lightweight edition with smooth daily responsiveness.",
     },
     {
-      suffix: "Max / Ultra Edition",
+      suffix: "Ultra / Max Edition",
       price: 38999,
       rating: 4.8,
-      note: "Top-tier flagship variant with expanded storage and flagship hardware.",
-    },
-    {
-      suffix: "Smart Combo & Accessories",
-      price: 2999,
-      rating: 4.6,
-      note: "Compatible protective case, fast adapter, and daily essentials.",
+      note: "Top-tier flagship variant with expanded capacity and flagship hardware.",
     },
   ];
 
   return variantSuffixes.map((v, idx) => {
     const fullName = `${titleBase} ${v.suffix}`;
+    const gallery = getFallbackGalleryImages(fullName, categoryName);
     return {
       id: `dyn-${lower.replace(/[^a-z0-9]/g, "")}-${idx}`,
+      baseModel: titleBase,
       name: fullName,
       category: categoryName,
       brand: titleBase.split(" ")[0],
       price: v.price,
       rating: v.rating,
-      image: getFallbackVersionImage(fullName, categoryName),
+      image: gallery[0],
+      images: gallery,
       description: `${fullName} — ${v.note}`,
     };
   });
 }
 
+function expandApiProductWithVariants(item, angles = [], fallbackBrand = "Brand") {
+  const catName =
+    item.category === "smartphones"
+      ? "Mobiles"
+      : item.category === "laptops"
+      ? "Laptops"
+      : item.category === "tablets"
+      ? "Tablets"
+      : "Accessories";
+
+  const basePrice = Math.round((item.price || 100) * 84);
+  const resolvedBrand = item.brand || item.title.split(" ")[0] || fallbackBrand;
+  const fallbackGallery = getFallbackGalleryImages(item.title, catName);
+  const apiImages = Array.isArray(item.images) ? item.images.filter(Boolean) : [];
+  const mergedGallery = [
+    ...new Set([
+      ...(item.thumbnail ? [item.thumbnail] : []),
+      ...apiImages,
+      ...angles,
+      ...fallbackGallery,
+    ]),
+  ].slice(0, 5);
+
+  const primaryImage = mergedGallery[0] || fallbackGallery[0];
+
+  if (catName === "Mobiles" || catName === "Tablets") {
+    return RAM_TIERS.map((tier) => ({
+      id: `live-${item.id}-${tier.ram}`,
+      baseModel: item.title,
+      name: `${item.title} (${tier.ram} RAM, ${tier.storage})`,
+      category: catName,
+      brand: resolvedBrand,
+      ram: tier.ram,
+      storage: tier.storage,
+      price: basePrice + tier.extraPrice,
+      rating: item.rating || 4.5,
+      image: primaryImage,
+      images: mergedGallery,
+      description:
+        item.description ||
+        `${item.title} with ${tier.ram} RAM and ${tier.storage} internal storage.`,
+    }));
+  }
+
+  return [
+    {
+      id: `live-${item.id}`,
+      baseModel: item.title,
+      name: item.title,
+      category: catName,
+      brand: resolvedBrand,
+      price: basePrice,
+      rating: item.rating || 4.5,
+      image: primaryImage,
+      images: mergedGallery,
+      description: item.description || `${item.title} device.`,
+    },
+  ];
+}
+
 function ProductCard({ product, onOpenProduct, onAddToCart }) {
+  const cardImg =
+    product.image ||
+    (product.images && product.images[0]) ||
+    getFallbackVersionImage(product.name, product.category);
+
   return (
     <div className="product-card">
       <div className="product-image" onClick={() => onOpenProduct(product)}>
         <img
-          src={product.image}
+          src={cardImg}
           alt={product.name}
           loading="lazy"
           onError={(e) => {
@@ -306,6 +472,7 @@ function ProductCard({ product, onOpenProduct, onAddToCart }) {
       <div className="card-body">
         <p className="product-brand">
           {product.brand} • {product.category}
+          {product.ram ? ` • ${product.ram} RAM` : ""}
         </p>
         <h3 onClick={() => onOpenProduct(product)}>{product.name}</h3>
         <h2>₹{product.price.toLocaleString("en-IN")}</h2>
@@ -324,31 +491,48 @@ function HomePage() {
   const [activePage, setActivePage] = useState("home");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedBrand, setSelectedBrand] = useState("All");
+  const [selectedRam, setSelectedRam] = useState("All");
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [activeAngleIdx, setActiveAngleIdx] = useState(0);
+  const [liveDetailsAngles, setLiveDetailsAngles] = useState([]);
   const [detailsQty, setDetailsQty] = useState(1);
   const [search, setSearch] = useState("");
   const [toastMsg, setToastMsg] = useState("");
 
-  // Option 3 Live API & Per-Version Dynamic Image State
+  // Live API & Per-Version Dynamic Image State
   const [liveApiProducts, setLiveApiProducts] = useState([]);
   const [dynamicItemsWithImages, setDynamicItemsWithImages] = useState([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
 
   // Persistent Cart
   const [cartItems, setCartItems] = useState(() => {
-    const saved = localStorage.getItem("akash_cart");
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem("akash_cart");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   // Persistent Orders
   const [orders, setOrders] = useState(() => {
-    const saved = localStorage.getItem("akash_orders");
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem("akash_orders");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   // Real Location State
   const [locationText, setLocationText] = useState(() => {
-    return localStorage.getItem("akash_location") || "Select Delivery Location";
+    try {
+      return (
+        localStorage.getItem("akash_location") || "Select Delivery Location"
+      );
+    } catch {
+      return "Select Delivery Location";
+    }
   });
   const [detectingLoc, setDetectingLoc] = useState(false);
 
@@ -359,88 +543,159 @@ function HomePage() {
   const [paymentMethod, setPaymentMethod] = useState("UPI / PhonePe / GPay");
 
   useEffect(() => {
-    localStorage.setItem("akash_cart", JSON.stringify(cartItems));
+    try {
+      localStorage.setItem("akash_cart", JSON.stringify(cartItems));
+    } catch {
+      // Ignore storage errors
+    }
   }, [cartItems]);
 
   useEffect(() => {
-    localStorage.setItem("akash_orders", JSON.stringify(orders));
+    try {
+      localStorage.setItem("akash_orders", JSON.stringify(orders));
+    } catch {
+      // Ignore storage errors
+    }
   }, [orders]);
 
-  // Fetch live matching items + version-specific images whenever search changes
+  // Load brand/model-specific multi-angle images whenever Details page opens
+  useEffect(() => {
+    if (activePage !== "details" || !selectedProduct) {
+      setLiveDetailsAngles([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    fetchMultiAngleImages(
+      selectedProduct.name,
+      selectedProduct.category,
+      controller.signal
+    ).then((urls) => {
+      setLiveDetailsAngles(urls);
+    });
+
+    return () => controller.abort();
+  }, [activePage, selectedProduct]);
+
+  // Fetch live matching items + variants + multi-angle original photos
   useEffect(() => {
     const q = search.trim();
-    if (q.length < 2) {
+    const isCategoryBrowse =
+      activePage === "products" && selectedCategory !== "All";
+    const isDetailsBrowse =
+      activePage === "details" && Boolean(selectedProduct);
+
+    if (q.length < 2 && !isCategoryBrowse && !isDetailsBrowse) {
       setLiveApiProducts([]);
       setDynamicItemsWithImages([]);
       return;
     }
 
-    const baseVariants = buildDynamicRelatedItems(q);
+    const effectiveQuery =
+      q.length >= 2
+        ? q
+        : selectedProduct?.baseModel ||
+          selectedProduct?.name?.replace(/\([^)]*\)/g, "").trim() ||
+          (selectedCategory === "Mobiles"
+            ? "smartphone"
+            : selectedCategory === "Laptops"
+            ? "laptop"
+            : selectedCategory.toLowerCase());
+
+    const baseVariants = buildDynamicRelatedItems(
+      effectiveQuery,
+      selectedProduct?.category || selectedCategory
+    );
     setDynamicItemsWithImages(baseVariants);
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoadingSearch(true);
       try {
-        const [apiRes, ...versionImgUrls] = await Promise.all([
-          fetch(
-            `https://dummyjson.com/products/search?q=${encodeURIComponent(
-              q
-            )}&limit=30`,
-            { signal: controller.signal }
-          ),
-          ...baseVariants.map((v) =>
-            fetchVersionImage(v.name, v.category, controller.signal)
-          ),
-        ]);
+        const categoryToApiMap = {
+          Mobiles: "smartphones",
+          Laptops: "laptops",
+          Tablets: "tablets",
+          Audio: "mobile-accessories",
+          Wearables: "mobile-accessories",
+          Accessories: "mobile-accessories",
+        };
 
+        const apiUrl =
+          q.length >= 2
+            ? `https://dummyjson.com/products/search?q=${encodeURIComponent(
+                q
+              )}&limit=30`
+            : categoryToApiMap[selectedCategory]
+            ? `https://dummyjson.com/products/category/${categoryToApiMap[selectedCategory]}?limit=30`
+            : `https://dummyjson.com/products/search?q=${encodeURIComponent(
+                effectiveQuery
+              )}&limit=30`;
+
+        const apiRes = await fetch(apiUrl, { signal: controller.signal });
         const data = await apiRes.json();
-        const mapped = (data.products || []).map((item) => ({
-          id: `live-${item.id}`,
-          name: item.title,
-          category:
-            item.category === "smartphones"
-              ? "Mobiles"
-              : item.category === "laptops"
-              ? "Laptops"
-              : item.category === "tablets"
-              ? "Tablets"
-              : "Accessories",
-          brand: item.brand || q.toUpperCase(),
-          price: Math.round((item.price || 100) * 84),
-          rating: item.rating || 4.5,
-          image:
-            item.thumbnail ||
-            getFallbackVersionImage(item.title, "Mobiles"),
-          description: item.description || `${item.title} device.`,
+        const rawItems = data.products || [];
+
+        const uniqueTitles = [
+          ...new Set([
+            effectiveQuery,
+            ...rawItems.slice(0, 12).map((item) => item.title),
+          ]),
+        ];
+
+        const angleEntries = await Promise.all(
+          uniqueTitles.map(async (title) => {
+            const angles = await fetchMultiAngleImages(
+              title,
+              selectedProduct?.category || selectedCategory || "Mobiles",
+              controller.signal
+            );
+            return [title.toLowerCase(), angles];
+          })
+        );
+        const angleMap = new Map(angleEntries);
+
+        const defaultAngles =
+          angleMap.get(effectiveQuery.toLowerCase()) ||
+          getFallbackGalleryImages(effectiveQuery, selectedCategory);
+
+        const updatedDynVariants = baseVariants.map((variant) => ({
+          ...variant,
+          image: defaultAngles[0] || variant.image,
+          images: [
+            ...new Set([...defaultAngles, ...(variant.images || [])]),
+          ].slice(0, 4),
         }));
 
-        setLiveApiProducts(mapped);
-        setDynamicItemsWithImages(
-          baseVariants.map((variant, index) => ({
-            ...variant,
-            image: versionImgUrls[index] || variant.image,
-          }))
-        );
+        const mappedApiVariants = rawItems.flatMap((item) => {
+          const itemAngles = angleMap.get(item.title.toLowerCase()) || [];
+          return expandApiProductWithVariants(
+            item,
+            itemAngles,
+            q ? q.toUpperCase() : "Device"
+          );
+        });
+
+        setDynamicItemsWithImages(updatedDynVariants);
+        setLiveApiProducts(mappedApiVariants);
       } catch {
         // Ignore abort errors
       } finally {
         setLoadingSearch(false);
       }
-    }, 300);
+    }, 250);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search]);
+  }, [search, selectedCategory, activePage, selectedProduct]);
 
   function showToast(msg) {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(""), 3000);
   }
 
-  // Real Browser Geolocation + Reverse Geocoding
   function detectRealLocation() {
     if (!navigator.geolocation) {
       showToast("Geolocation is not supported by your browser.");
@@ -507,47 +762,66 @@ function HomePage() {
           (p) => selectedCategory === "All" || p.category === selectedCategory
         )
         .map((p) => p.brand)
+        .filter(Boolean)
     ),
   ];
+
+  const ramFilterOptions = ["All", "4GB", "6GB", "8GB", "12GB"];
 
   const query = search.trim().toLowerCase();
   const keywords = query ? query.split(/\s+/) : [];
 
-  const localMatches = products.filter((product) => {
+  const matchesCriteria = (product) => {
     const matchesCategory =
       selectedCategory === "All" || product.category === selectedCategory;
 
     const matchesBrand =
-      selectedBrand === "All" || product.brand === selectedBrand;
+      selectedBrand === "All" ||
+      product.brand?.toLowerCase() === selectedBrand.toLowerCase();
 
-    if (!query) return matchesCategory && matchesBrand;
+    const matchesRam =
+      selectedRam === "All" ||
+      product.ram === selectedRam ||
+      product.name?.toLowerCase().includes(`${selectedRam.toLowerCase()} ram`);
+
+    if (!query) return matchesCategory && matchesBrand && matchesRam;
 
     const searchableText =
-      `${product.name} ${product.brand} ${product.category} ${product.description}`.toLowerCase();
+      `${product.name} ${product.brand || ""} ${product.category || ""} ${
+        product.ram || ""
+      } ${product.storage || ""} ${product.description || ""}`.toLowerCase();
+
     const matchesSearch = keywords.every((word) =>
       searchableText.includes(word)
     );
 
-    return matchesCategory && matchesBrand && matchesSearch;
-  });
+    return matchesCategory && matchesBrand && matchesRam && matchesSearch;
+  };
 
-  const filteredProducts = query
+  const localMatches = products.filter(matchesCriteria);
+  const apiMatches = liveApiProducts.filter(matchesCriteria);
+  const dynMatches = dynamicItemsWithImages.filter(matchesCriteria);
+
+  const shouldIncludeLiveAndVariants =
+    Boolean(query) || selectedCategory !== "All";
+
+  const filteredProducts = shouldIncludeLiveAndVariants
     ? [
         ...localMatches,
-        ...liveApiProducts.filter(
+        ...apiMatches.filter(
           (apiItem) =>
             !localMatches.some(
               (localItem) =>
                 localItem.name.toLowerCase() === apiItem.name.toLowerCase()
             )
         ),
-        ...dynamicItemsWithImages.filter(
+        ...dynMatches.filter(
           (dynItem) =>
             !localMatches.some(
               (localItem) =>
                 localItem.name.toLowerCase() === dynItem.name.toLowerCase()
             ) &&
-            !liveApiProducts.some(
+            !apiMatches.some(
               (apiItem) =>
                 apiItem.name.toLowerCase() === dynItem.name.toLowerCase()
             )
@@ -558,6 +832,7 @@ function HomePage() {
   function openCategory(category) {
     setSelectedCategory(category);
     setSelectedBrand("All");
+    setSelectedRam("All");
     setSearch("");
     setActivePage("products");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -565,12 +840,16 @@ function HomePage() {
 
   function openProduct(product) {
     setSelectedProduct(product);
+    setActiveAngleIdx(0);
     setDetailsQty(1);
     setActivePage("details");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function addToCart(product, quantityToAdd = 1, redirectToCart = false) {
+    const chosenImg =
+      (product.images && product.images[activeAngleIdx]) || product.image;
+
     setCartItems((prevItems) => {
       const existingIndex = prevItems.findIndex(
         (item) => item.id === product.id
@@ -578,11 +857,11 @@ function HomePage() {
       if (existingIndex > -1) {
         return prevItems.map((item, idx) =>
           idx === existingIndex
-            ? { ...item, qty: item.qty + quantityToAdd }
+            ? { ...item, qty: item.qty + quantityToAdd, image: chosenImg || item.image }
             : item
         );
       }
-      return [...prevItems, { ...product, qty: quantityToAdd }];
+      return [...prevItems, { ...product, image: chosenImg, qty: quantityToAdd }];
     });
 
     showToast(`✓ ${quantityToAdd} × ${product.name} added to cart`);
@@ -680,6 +959,45 @@ function HomePage() {
     ? getProductSpecifications(selectedProduct)
     : {};
 
+  const detailsGallery = selectedProduct
+  ? [
+      ...new Set([
+        ...liveDetailsAngles,
+        ...(Array.isArray(selectedProduct.images)
+          ? selectedProduct.images
+          : []),
+        ...(selectedProduct.image ? [selectedProduct.image] : []),
+        ...getFallbackGalleryImages(
+          selectedProduct.name,
+          selectedProduct.category
+        ),
+      ]),
+    ].slice(0, 4)
+  : [];
+  const activeDetailsImage =
+    detailsGallery[activeAngleIdx] ||
+    detailsGallery[0] ||
+    getFallbackVersionImage(
+      selectedProduct?.name || "Device",
+      selectedProduct?.category || "Mobiles"
+    );
+
+  const productRelatedVariants = selectedProduct
+    ? allAvailableProducts
+        .filter(
+          (p) =>
+            p.category === selectedProduct.category && p.id !== selectedProduct.id
+        )
+        .slice(0, 8)
+    : [];
+
+  const angleLabels = [
+    "Front View",
+    "Back View",
+    "Angle View",
+    "Detail View",
+  ];
+
   return (
     <div>
       {toastMsg && <div className="toast-banner">{toastMsg}</div>}
@@ -700,7 +1018,7 @@ function HomePage() {
         <input
           className="search-box"
           type="text"
-          placeholder="Search mobiles, laptops, headphones, PS5, Sony, Apple..."
+          placeholder="Search Items"
           value={search}
           onChange={(e) => {
             const value = e.target.value;
@@ -708,6 +1026,7 @@ function HomePage() {
             if (value.trim() !== "") {
               setSelectedCategory("All");
               setSelectedBrand("All");
+              setSelectedRam("All");
               if (activePage !== "products") {
                 setActivePage("products");
               }
@@ -720,9 +1039,7 @@ function HomePage() {
             <button onClick={() => setActivePage("home")}>Home</button>
           </li>
           <li>
-            <button onClick={() => openCategory("All")}>
-              All Devices 
-            </button>
+            <button onClick={() => openCategory("All")}>All Devices</button>
           </li>
           <li>
             <button onClick={() => setActivePage("orders")}>
@@ -750,7 +1067,10 @@ function HomePage() {
               with Live GPS Delivery
             </p>
             <div className="hero-actions">
-              <button className="hero-explore-btn" onClick={() => openCategory("All")}>
+              <button
+                className="hero-explore-btn"
+                onClick={() => openCategory("All")}
+              >
                 Explore All Devices
               </button>
               <button className="hero-loc-btn" onClick={detectRealLocation}>
@@ -801,13 +1121,13 @@ function HomePage() {
               ? `Search Results for "${search}"`
               : `${selectedCategory} ${
                   selectedBrand !== "All" ? `• ${selectedBrand}` : "Electronics"
-                }`}
+                } ${selectedRam !== "All" ? `• ${selectedRam} RAM` : ""}`}
           </h1>
           <h3>Showing {filteredProducts.length} devices</h3>
 
           {loadingSearch && (
             <p className="search-loading-text">
-              Searching live items & related versions for "{search}"...
+              Loading devices, variants & multi-angle photos...
             </p>
           )}
 
@@ -840,6 +1160,23 @@ function HomePage() {
             ))}
           </div>
 
+          {selectedCategory === "Mobiles" && (
+            <div className="brand-filter-bar">
+              <span className="brand-filter-label">Filter by RAM Variant:</span>
+              {ramFilterOptions.map((ram) => (
+                <button
+                  key={ram}
+                  className={`brand-chip ${
+                    selectedRam === ram ? "active" : ""
+                  }`}
+                  onClick={() => setSelectedRam(ram)}
+                >
+                  {ram === "All" ? "All RAM" : `${ram} RAM`}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="product-container">
             {filteredProducts.map((product) => (
               <ProductCard
@@ -853,14 +1190,14 @@ function HomePage() {
 
           {filteredProducts.length === 0 && (
             <div className="empty-cart">
-              No devices matched "{search}". Try searching another brand or
-              category.
+              No devices matched "{search}". Try searching another brand, RAM
+              variant, or category.
             </div>
           )}
         </section>
       )}
 
-      {/* PRODUCT DETAILS PAGE WITH FULL SPECIFICATIONS & QUANTITY SELECTOR */}
+      {/* PRODUCT DETAILS PAGE WITH MULTI-ANGLE GALLERY & VARIANTS */}
       {activePage === "details" && selectedProduct && (
         <section className="details-section">
           <button
@@ -871,16 +1208,71 @@ function HomePage() {
           </button>
 
           <div className="details-card">
-            <img
-              src={selectedProduct.image}
-              alt={selectedProduct.name}
-              onError={(e) => {
-                e.currentTarget.src = getFallbackVersionImage(
-                  selectedProduct.name,
-                  selectedProduct.category
-                );
-              }}
-            />
+            <div className="details-gallery-col">
+              <img
+                src={activeDetailsImage}
+                alt={`${selectedProduct.name} - ${angleLabels[activeAngleIdx] || "View"}`}
+                onError={(e) => {
+                  e.currentTarget.src = getFallbackVersionImage(
+                    selectedProduct.name,
+                    selectedProduct.category
+                  );
+                }}
+              />
+
+              <div
+                className="details-angle-thumbs"
+                style={{
+                  display: "flex",
+                  gap: "10px",
+                  marginTop: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                {detailsGallery.map((imgUrl, idx) => (
+                  <button
+                    type="button"
+                    key={`${imgUrl}-${idx}`}
+                    onClick={() => setActiveAngleIdx(idx)}
+                    style={{
+                      padding: "4px",
+                      borderRadius: "8px",
+                      border:
+                        activeAngleIdx === idx
+                          ? "2px solid #0284c7"
+                          : "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      cursor: "pointer",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: "4px",
+                    }}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt={angleLabels[idx] || `Angle ${idx + 1}`}
+                      style={{
+                        width: "58px",
+                        height: "58px",
+                        objectFit: "cover",
+                        borderRadius: "6px",
+                      }}
+                      onError={(e) => {
+                        e.currentTarget.src = getFallbackVersionImage(
+                          selectedProduct.name,
+                          selectedProduct.category
+                        );
+                      }}
+                    />
+                    <span style={{ fontSize: "11px", fontWeight: 600 }}>
+                      {angleLabels[idx] || `View ${idx + 1}`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <p className="details-meta">
                 {selectedProduct.brand} • {selectedProduct.category} • ★{" "}
@@ -894,7 +1286,7 @@ function HomePage() {
                 🚚 Fast Delivery to: <strong>{locationText}</strong>
               </p>
 
-              {/* QUANTITY SELECTOR + ADD TO CART (GOES TO CART) */}
+              {/* QUANTITY SELECTOR + ADD TO CART */}
               <div className="details-purchase-row">
                 <div className="details-qty-box">
                   <span className="qty-label">Qty:</span>
@@ -938,22 +1330,18 @@ function HomePage() {
             </div>
           </div>
 
-          <h2 className="related-title">Related Devices</h2>
+          <h2 className="related-title">
+            All Variants & Related {selectedProduct.category}
+          </h2>
           <div className="product-container">
-            {allAvailableProducts
-              .filter(
-                (product) =>
-                  product.category === selectedProduct.category &&
-                  product.id !== selectedProduct.id
-              )
-              .map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onOpenProduct={openProduct}
-                  onAddToCart={addToCart}
-                />
-              ))}
+            {productRelatedVariants.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onOpenProduct={openProduct}
+                onAddToCart={addToCart}
+              />
+            ))}
           </div>
         </section>
       )}
