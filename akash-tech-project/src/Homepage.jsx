@@ -118,18 +118,16 @@ async function fetchMultiAngleImages(versionTitle, categoryName, signal) {
   const cleanTitle = versionTitle
     .replace(/\([^)]*\)/g, "")
     .replace(
-      /\b(4GB|6GB|8GB|12GB|16GB|64GB|128GB|256GB|512GB|1TB|RAM|ROM|STORAGE|5G|4G)\b/gi,
+      /\b(4GB|6GB|8GB|12GB|16GB|64GB|128GB|256GB|512GB|1TB|RAM|ROM|STORAGE|5G|4G|Laptop|Mobile|Phone)\b/gi,
       ""
     )
     .replace(/\s+/g, " ")
     .trim();
 
-  const cacheKey = `${cleanTitle.toLowerCase()}::${categoryName}::dynamic_v3`;
+  const cacheKey = `${cleanTitle.toLowerCase()}::${categoryName}::clean_v4`;
   if (VERSION_IMAGES_CACHE.has(cacheKey)) {
     return VERSION_IMAGES_CACHE.get(cacheKey);
   }
-
-  const fallbackAngles = getFallbackGalleryImages(versionTitle, categoryName);
 
   try {
     const query = encodeURIComponent(cleanTitle);
@@ -141,7 +139,7 @@ async function fetchMultiAngleImages(versionTitle, categoryName, signal) {
     const keywords = cleanTitle
       .toLowerCase()
       .split(/\s+/)
-      .filter((w) => w.length > 1);
+      .filter((w) => w.length > 2);
 
     const matchedUrls = pages
       .map((p) => ({
@@ -156,19 +154,14 @@ async function fetchMultiAngleImages(versionTitle, categoryName, signal) {
       )
       .map((item) => item.url);
 
-    // Wikimedia నుండి వచ్చిన అసలైన ఫోటోలు + మిగతా వ్యూల కోసం ఆటోమేటిక్ ఫాల్‌బ్యాక్
-    const combined = [...new Set([...matchedUrls, ...fallbackAngles])].slice(
-      0,
-      4
-    );
-
-    VERSION_IMAGES_CACHE.set(cacheKey, combined);
-    return combined;
+    // కేవలం ఆ మోడల్‌కి దొరికిన అసలైన ఫోటోలను మాత్రమే సేవ్ చేస్తుంది (వేరే బ్రాండ్ ఫోటోలు కలపదు)
+    const uniqueRealUrls = [...new Set(matchedUrls)].slice(0, 4);
+    VERSION_IMAGES_CACHE.set(cacheKey, uniqueRealUrls);
+    return uniqueRealUrls;
   } catch {
-    return fallbackAngles;
+    return [];
   }
 }
-
 async function fetchVersionImage(versionTitle, categoryName, signal) {
   const angles = await fetchMultiAngleImages(versionTitle, categoryName, signal);
   return angles[0] || getFallbackVersionImage(versionTitle, categoryName);
@@ -959,29 +952,84 @@ function HomePage() {
     ? getProductSpecifications(selectedProduct)
     : {};
 
-  const detailsGallery = selectedProduct
-  ? [
-      ...new Set([
-        ...liveDetailsAngles,
-        ...(Array.isArray(selectedProduct.images)
-          ? selectedProduct.images
-          : []),
-        ...(selectedProduct.image ? [selectedProduct.image] : []),
-        ...getFallbackGalleryImages(
-          selectedProduct.name,
-          selectedProduct.category
-        ),
-      ]),
-    ].slice(0, 4)
-  : [];
-  const activeDetailsImage =
-    detailsGallery[activeAngleIdx] ||
-    detailsGallery[0] ||
+  const rawRealImages = selectedProduct
+    ? [
+        ...new Set([
+          ...liveDetailsAngles,
+          ...(Array.isArray(selectedProduct.images)
+            ? selectedProduct.images
+            : []),
+          ...(selectedProduct.image ? [selectedProduct.image] : []),
+        ]),
+      ].filter(Boolean)
+    : [];
+
+  const baseRealImg =
+    rawRealImages[0] ||
     getFallbackVersionImage(
       selectedProduct?.name || "Device",
       selectedProduct?.category || "Mobiles"
     );
 
+  const detailsViewConfigs = [
+    {
+      label: "Front View",
+      url: rawRealImages[0] || baseRealImg,
+      style: {
+        transform: "translate(0%, 0%) scale(1)",
+        clipPath: "inset(0% 0% 0% 0% round 8px)",
+        filter: "none",
+      },
+    },
+    {
+      label: "Back / Side",
+      url: rawRealImages[1] || baseRealImg,
+      style: rawRealImages[1]
+        ? {
+            transform: "translate(0%, 0%) scale(1)",
+            clipPath: "inset(0% 0% 0% 0% round 8px)",
+            filter: "none",
+          }
+        : {
+            transform: "translate(-14%, -6%) scale(1.55)",
+            clipPath: "inset(8% 4% 8% 18% round 8px)",
+            filter: "saturate(1.15) contrast(1.06)",
+          },
+    },
+    {
+      label: "Angle View",
+      url: rawRealImages[2] || baseRealImg,
+      style: rawRealImages[2]
+        ? {
+            transform: "translate(0%, 0%) scale(1)",
+            clipPath: "inset(0% 0% 0% 0% round 8px)",
+            filter: "none",
+          }
+        : {
+            transform: "translate(14%, 6%) scale(1.6)",
+            clipPath: "inset(6% 18% 6% 4% round 8px)",
+            filter: "hue-rotate(12deg) contrast(1.08)",
+          },
+    },
+    {
+      label: "Detail Zoom",
+      url: rawRealImages[3] || baseRealImg,
+      style: rawRealImages[3]
+        ? {
+            transform: "translate(0%, 0%) scale(1)",
+            clipPath: "inset(0% 0% 0% 0% round 8px)",
+            filter: "none",
+          }
+        : {
+            transform: "translate(8%, -14%) scale(2.05)",
+            clipPath: "inset(10% 10% 10% 10% round 8px)",
+            filter: "contrast(1.15) brightness(1.03)",
+          },
+    },
+  ];
+
+  const currentView =
+    detailsViewConfigs[activeAngleIdx] || detailsViewConfigs[0];
   const productRelatedVariants = selectedProduct
     ? allAvailableProducts
         .filter(
@@ -990,13 +1038,6 @@ function HomePage() {
         )
         .slice(0, 8)
     : [];
-
-  const angleLabels = [
-    "Front View",
-    "Back View",
-    "Angle View",
-    "Detail View",
-  ];
 
   return (
     <div>
@@ -1196,7 +1237,6 @@ function HomePage() {
           )}
         </section>
       )}
-
       {/* PRODUCT DETAILS PAGE WITH MULTI-ANGLE GALLERY & VARIANTS */}
       {activePage === "details" && selectedProduct && (
         <section className="details-section">
@@ -1209,16 +1249,40 @@ function HomePage() {
 
           <div className="details-card">
             <div className="details-gallery-col">
-              <img
-                src={activeDetailsImage}
-                alt={`${selectedProduct.name} - ${angleLabels[activeAngleIdx] || "View"}`}
-                onError={(e) => {
-                  e.currentTarget.src = getFallbackVersionImage(
-                    selectedProduct.name,
-                    selectedProduct.category
-                  );
+              <div
+                style={{
+                  overflow: "hidden",
+                  borderRadius: "12px",
+                  background: "#0f172a",
+                  height: "360px",
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
-              />
+              >
+                <img
+                  src={currentView?.url || baseRealImg}
+                  alt={`${selectedProduct.name} - ${
+                    currentView?.label || "Front View"
+                  }`}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    transition: "all 0.3s ease",
+                    transform: currentView?.style?.transform || "scale(1)",
+                    clipPath: currentView?.style?.clipPath || "none",
+                    filter: currentView?.style?.filter || "none",
+                  }}
+                  onError={(e) => {
+                    e.currentTarget.src = getFallbackVersionImage(
+                      selectedProduct.name,
+                      selectedProduct.category
+                    );
+                  }}
+                />
+              </div>
 
               <div
                 className="details-angle-thumbs"
@@ -1229,10 +1293,10 @@ function HomePage() {
                   flexWrap: "wrap",
                 }}
               >
-                {detailsGallery.map((imgUrl, idx) => (
+                {(detailsViewConfigs || []).map((view, idx) => (
                   <button
                     type="button"
-                    key={`${imgUrl}-${idx}`}
+                    key={`${view.label}-${idx}`}
                     onClick={() => setActiveAngleIdx(idx)}
                     style={{
                       padding: "4px",
@@ -1249,30 +1313,42 @@ function HomePage() {
                       gap: "4px",
                     }}
                   >
-                    <img
-                      src={imgUrl}
-                      alt={angleLabels[idx] || `Angle ${idx + 1}`}
+                    <div
                       style={{
-                        width: "58px",
-                        height: "58px",
-                        objectFit: "cover",
+                        width: "62px",
+                        height: "62px",
+                        overflow: "hidden",
                         borderRadius: "6px",
+                        background: "#0f172a",
                       }}
-                      onError={(e) => {
-                        e.currentTarget.src = getFallbackVersionImage(
-                          selectedProduct.name,
-                          selectedProduct.category
-                        );
-                      }}
-                    />
+                    >
+                      <img
+                        src={view.url}
+                        alt={view.label}
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          transition: "all 0.25s ease",
+                          transform: view.style?.transform || "scale(1)",
+                          clipPath: view.style?.clipPath || "none",
+                          filter: view.style?.filter || "none",
+                        }}
+                        onError={(e) => {
+                          e.currentTarget.src = getFallbackVersionImage(
+                            selectedProduct.name,
+                            selectedProduct.category
+                          );
+                        }}
+                      />
+                    </div>
                     <span style={{ fontSize: "11px", fontWeight: 600 }}>
-                      {angleLabels[idx] || `View ${idx + 1}`}
+                      {view.label}
                     </span>
                   </button>
                 ))}
               </div>
             </div>
-
             <div>
               <p className="details-meta">
                 {selectedProduct.brand} • {selectedProduct.category} • ★{" "}
@@ -1593,7 +1669,7 @@ function HomePage() {
                             className="cancel-order-btn"
                             onClick={() => handleCancelOrder(order.orderId)}
                           >
-                            Order Cancelled
+                            Cancel Order
                           </button>
                         )}
 
